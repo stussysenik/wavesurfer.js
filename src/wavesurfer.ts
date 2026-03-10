@@ -1,739 +1,432 @@
 import BasePlugin, { type GenericPlugin } from './base-plugin.js'
-import Decoder from './decoder.js'
-import * as dom from './dom.js'
-import Fetcher from './fetcher.js'
-import Player from './player.js'
-import Renderer from './renderer.js'
-import Timer from './timer.js'
-import WebAudioPlayer from './webaudio.js'
-import { createWaveSurferState, type WaveSurferState, type WaveSurferActions } from './state/wavesurfer-state.js'
-import { setupStateEventEmission } from './reactive/state-event-emitter.js'
+import { decodeAudioData, fetchArrayBuffer } from './core/decode.js'
+import { createFallbackWaveformMath, createWaveformMath, type WaveformMath } from './core/zig-core.js'
+import { WaveformData } from './core/waveform-data.js'
+import EventEmitter from './event-emitter.js'
+import ViewportRenderer from './renderer/viewport-renderer.js'
+import { defaultOptions, type ReducedChannel, type ViewportData, type WaveSurferEvents, type WaveSurferOptions } from './types.js'
 
-export type WaveSurferOptions = {
-  /** Required: an HTML element or selector where the waveform will be rendered */
-  container: HTMLElement | string
-  /** The height of the waveform in pixels, or "auto" to fill the container height */
-  height?: number | 'auto'
-  /** The width of the waveform in pixels or any CSS value; defaults to 100% */
-  width?: number | string
-  /** The color of the waveform */
-  waveColor?: string | string[] | CanvasGradient
-  /** The color of the progress mask */
-  progressColor?: string | string[] | CanvasGradient
-  /** The color of the playback cursor */
-  cursorColor?: string
-  /** The cursor width */
-  cursorWidth?: number
-  /** If set, the waveform will be rendered with bars like this: ▁ ▂ ▇ ▃ ▅ ▂ */
-  barWidth?: number
-  /** Spacing between bars in pixels */
-  barGap?: number
-  /** Rounded borders for bars */
-  barRadius?: number
-  /** A vertical scaling factor for the waveform */
-  barHeight?: number
-  /** Vertical bar alignment */
-  barAlign?: 'top' | 'bottom'
-  /** Minimum height of bars in pixels */
-  barMinHeight?: number
-  /** Minimum pixels per second of audio (i.e. the zoom level) */
-  minPxPerSec?: number
-  /** Stretch the waveform to fill the container, true by default */
-  fillParent?: boolean
-  /** Audio URL */
-  url?: string
-  /** Pre-computed audio data, arrays of floats for each channel */
-  peaks?: Array<Float32Array | number[]>
-  /** Pre-computed audio duration in seconds */
-  duration?: number
-  /** Use an existing media element instead of creating one */
-  media?: HTMLMediaElement
-  /** Whether to show default audio element controls */
-  mediaControls?: boolean
-  /** Play the audio on load */
-  autoplay?: boolean
-  /** Pass false to disable clicks on the waveform */
-  interact?: boolean
-  /** Allow to drag the cursor to seek to a new position. If an object with `debounceTime` is provided instead
-   * then `dragToSeek` will also be true. If `true` the default is 200ms
-   */
-  dragToSeek?: boolean | { debounceTime: number }
-  /** Hide the scrollbar */
-  hideScrollbar?: boolean
-  /** Audio rate, i.e. the playback speed */
-  audioRate?: number
-  /** Automatically scroll the container to keep the current position in viewport */
-  autoScroll?: boolean
-  /** If autoScroll is enabled, keep the cursor in the center of the waveform during playback */
-  autoCenter?: boolean
-  /** Decoding sample rate. Doesn't affect the playback. Defaults to 8000 */
-  sampleRate?: number
-  /** Render each audio channel as a separate waveform */
-  splitChannels?: Array<Partial<WaveSurferOptions> & { overlay?: boolean }>
-  /** Stretch the waveform to the full height */
-  normalize?: boolean
-  /** Use a fixed max peak value for normalization instead of calculating from the current data */
-  maxPeak?: number
-  /** The list of plugins to initialize on start */
-  plugins?: GenericPlugin[]
-  /** Custom render function */
-  renderFunction?: (peaks: Array<Float32Array | number[]>, ctx: CanvasRenderingContext2D) => void
-  /** Options to pass to the fetch method */
-  fetchParams?: RequestInit
-  /** Playback "backend" to use, defaults to MediaElement */
-  backend?: 'WebAudio' | 'MediaElement'
-  /** Nonce for CSP if necessary */
-  cspNonce?: string
-  /** Override the Blob MIME type */
-  blobMimeType?: string
+function resolveHeight(options: WaveSurferOptions, channelCount: number, parentHeight: number): number {
+  if (typeof options.height === 'number') return options.height
+  if (options.height === 'auto') {
+    const height = parentHeight || 128
+    if (options.splitChannels && channelCount > 1 && !options.splitChannels.every((channel) => channel.overlay)) {
+      return height
+    }
+    return height
+  }
+  return 128
 }
 
-const defaultOptions = {
-  waveColor: '#999',
-  progressColor: '#555',
-  cursorWidth: 1,
-  minPxPerSec: 0,
-  fillParent: true,
-  interact: true,
-  dragToSeek: false,
-  autoScroll: true,
-  autoCenter: true,
-  sampleRate: 8000,
+function resolveTotalWidth(duration: number, minPxPerSec: number, containerWidth: number, fillParent: boolean): number {
+  const requestedWidth = Math.ceil(duration * minPxPerSec)
+  if (fillParent && requestedWidth < containerWidth) {
+    return containerWidth
+  }
+  return Math.max(containerWidth, requestedWidth || containerWidth)
 }
 
-export type WaveSurferEvents = {
-  /** After wavesurfer is created */
-  init: []
-  /** When audio starts loading */
-  load: [url: string]
-  /** During audio loading */
-  loading: [percent: number]
-  /** When the audio has been decoded */
-  decode: [duration: number]
-  /** When the audio is both decoded and can play */
-  ready: [duration: number]
-  /** When visible waveform is drawn */
-  redraw: []
-  /** When all audio channel chunks of the waveform have drawn */
-  redrawcomplete: []
-  /** When the audio starts playing */
-  play: []
-  /** When the audio pauses */
-  pause: []
-  /** When the audio finishes playing */
-  finish: []
-  /** On audio position change, fires continuously during playback */
-  timeupdate: [currentTime: number]
-  /** An alias of timeupdate but only when the audio is playing */
-  audioprocess: [currentTime: number]
-  /** When the user seeks to a new position */
-  seeking: [currentTime: number]
-  /** When the user interacts with the waveform (i.g. clicks or drags on it) */
-  interaction: [newTime: number]
-  /** When the user clicks on the waveform */
-  click: [relativeX: number, relativeY: number]
-  /** When the user double-clicks on the waveform */
-  dblclick: [relativeX: number, relativeY: number]
-  /** When the user drags the cursor */
-  drag: [relativeX: number]
-  /** When the user starts dragging the cursor */
-  dragstart: [relativeX: number]
-  /** When the user ends dragging the cursor */
-  dragend: [relativeX: number]
-  /** When the waveform is scrolled (panned) */
-  scroll: [visibleStartTime: number, visibleEndTime: number, scrollLeft: number, scrollRight: number]
-  /** When the zoom level changes */
-  zoom: [minPxPerSec: number]
-  /** Just before the waveform is destroyed so you can clean up your events */
-  destroy: []
-  /** When source file is unable to be fetched, decoded, or an error is thrown by media element */
-  error: [error: Error]
-  /** When audio container resizing */
-  resize: []
-}
-
-class WaveSurfer extends Player<WaveSurferEvents> {
-  public options: WaveSurferOptions & typeof defaultOptions
-  private renderer: Renderer
-  private timer: Timer
-  private plugins: GenericPlugin[] = []
-  private decodedData: AudioBuffer | null = null
-  private stopAtPosition: number | null = null
-  protected subscriptions: Array<() => void> = []
-  protected mediaSubscriptions: Array<() => void> = []
-  protected abortController: AbortController | null = null
-
-  // Reactive state
-  private wavesurferState: WaveSurferState
-  private wavesurferActions: WaveSurferActions
-  private reactiveCleanups: Array<() => void> = []
-
+export default class WaveSurfer extends EventEmitter<WaveSurferEvents> {
   public static readonly BasePlugin = BasePlugin
-  public static readonly dom = dom
 
-  /** Create a new WaveSurfer instance */
-  public static create(options: WaveSurferOptions) {
+  public readonly options: WaveSurferOptions & typeof defaultOptions
+
+  private readonly media: HTMLMediaElement
+  private readonly renderer: ViewportRenderer
+  private readonly waveformMathFallback: WaveformMath
+  private waveformMath: WaveformMath
+  private waveformMathReady: Promise<WaveformMath>
+  private waveformData: WaveformData | null = null
+  private plugins: GenericPlugin[] = []
+  private durationHint = 0
+  private virtualCurrentTime = 0
+  private tickerFrame = 0
+  private destroyRequested = false
+  private abortController: AbortController | null = null
+  private mediaSubscriptions: Array<() => void> = []
+  private renderScratch: ReducedChannel[] = []
+
+  public static create(options: WaveSurferOptions): WaveSurfer {
     return new WaveSurfer(options)
   }
 
-  /** Get the reactive state for advanced use cases */
-  public getState(): WaveSurferState {
-    return this.wavesurferState
-  }
-
-  /** Get the renderer instance for plugin access to reactive streams */
-  public getRenderer(): Renderer {
-    return this.renderer
-  }
-
-  /** Create a new WaveSurfer instance */
   constructor(options: WaveSurferOptions) {
-    const media =
-      options.media ||
-      (options.backend === 'WebAudio' ? (new WebAudioPlayer() as unknown as HTMLAudioElement) : undefined)
-
-    super({
-      media,
-      mediaControls: options.mediaControls,
-      autoplay: options.autoplay,
-      playbackRate: options.audioRate,
-    })
+    super()
 
     this.options = Object.assign({}, defaultOptions, options)
-
-    // Initialize reactive state
-    // Pass Player signals to compose them into WaveSurferState
-    const { state, actions } = createWaveSurferState({
-      isPlaying: this.isPlayingSignal,
-      currentTime: this.currentTimeSignal,
-      duration: this.durationSignal,
-      volume: this.volumeSignal,
-      playbackRate: this.playbackRateSignal,
-      isSeeking: this.seekingSignal,
+    this.media = options.media ?? document.createElement('audio')
+    this.media.preload = 'auto'
+    this.media.autoplay = Boolean(this.options.autoplay)
+    this.media.playbackRate = this.options.audioRate
+    this.waveformMathFallback = createFallbackWaveformMath()
+    this.waveformMath = this.waveformMathFallback
+    this.waveformMathReady = createWaveformMath({
+      wasmUrl: this.options.wasmUrl,
+      wasmBinary: this.options.wasmBinary,
+    }).then((math) => {
+      this.waveformMath = math
+      return math
     })
-    this.wavesurferState = state
-    this.wavesurferActions = actions
 
-    this.timer = new Timer()
-
-    const audioElement = media ? undefined : this.getMediaElement()
-    this.renderer = new Renderer(this.options, audioElement)
-
-    this.initPlayerEvents()
-    this.initRendererEvents()
-    this.initTimerEvents()
-    this.initReactiveState()
+    this.renderer = new ViewportRenderer(this.options, this.options.media ? undefined : this.media)
+    this.bindRendererEvents()
+    this.bindMediaEvents()
     this.initPlugins()
 
-    // Read the initial URL before load has been called
-    const initialUrl = this.options.url || this.getSrc() || ''
-
-    // Init and load async to allow external events to be registered
     Promise.resolve().then(() => {
+      if (this.destroyRequested) return
       this.emit('init')
 
-      // Load audio if URL or an external media with an src is passed,
-      // of render w/o audio if pre-decoded peaks and duration are provided
-      const { peaks, duration } = this.options
-      if (initialUrl || (peaks && duration)) {
-        // Swallow async errors because they cannot be caught from a constructor call.
-        // Subscribe to the wavesurfer's error event to handle them.
-        this.load(initialUrl, peaks, duration).catch((err) => {
-          // Emit error event for proper error handling
-          this.emit('error', err instanceof Error ? err : new Error(String(err)))
+      if (this.options.url || (this.options.peaks && this.options.duration)) {
+        this.load(this.options.url ?? '', this.options.peaks, this.options.duration).catch((error) => {
+          this.emit('error', error instanceof Error ? error : new Error(String(error)))
         })
       }
     })
   }
 
-  private updateProgress(currentTime = this.getCurrentTime()): number {
-    this.renderer.renderProgress(currentTime / this.getDuration(), this.isPlaying())
-    return currentTime
-  }
+  public async load(url = '', peaks?: Array<Float32Array | number[]>, duration?: number): Promise<void> {
+    this.abortController?.abort()
+    this.abortController = new AbortController()
+    this.waveformData?.release(this.waveformMath)
+    this.waveformData = null
+    this.renderScratch = []
 
-  private initTimerEvents() {
-    // The timer fires every 16ms for a smooth progress animation
-    this.subscriptions.push(
-      this.timer.on('tick', () => {
-        if (!this.isSeeking()) {
-          const currentTime = this.updateProgress()
-          this.emit('timeupdate', currentTime)
-          this.emit('audioprocess', currentTime)
+    if (url) {
+      this.emit('load', url)
+      if (!this.options.media) {
+        this.media.src = url
+      }
+    }
 
-          // Pause audio when it reaches the stopAtPosition
-          if (this.stopAtPosition != null && this.isPlaying() && currentTime >= this.stopAtPosition) {
-            this.pause()
-          }
-        }
-      }),
+    const waveformMath = await this.waveformMathReady
+
+    if (peaks && duration) {
+      this.waveformData = new WaveformData(peaks, duration, {
+        normalize: this.options.normalize,
+        maxPeak: this.options.maxPeak,
+      })
+      this.durationHint = duration
+      this.emit('decode', duration)
+      await this.renderVisible()
+      this.emit('ready', duration)
+      return
+    }
+
+    if (!url) {
+      throw new Error('Either url or peaks+duration are required')
+    }
+
+    const arrayBuffer = await fetchArrayBuffer(
+      url,
+      { ...this.options.fetchParams, signal: this.abortController.signal },
+      (percent) => this.emit('loading', percent),
     )
+    const decodedData = await decodeAudioData(arrayBuffer, this.options.sampleRate)
+    this.waveformData = WaveformData.fromAudioBuffer(decodedData, {
+      normalize: this.options.normalize,
+      maxPeak: this.options.maxPeak,
+    })
+    this.durationHint = decodedData.duration
+
+    if (waveformMath.backend === 'zig-wasm' && this.waveformMath === this.waveformMathFallback) {
+      this.waveformMath = waveformMath
+    }
+
+    this.emit('decode', decodedData.duration)
+    await this.renderVisible()
+    this.emit('ready', decodedData.duration)
   }
 
-  private initReactiveState() {
-    // Bridge reactive state to EventEmitter for backwards compatibility
-    this.reactiveCleanups.push(
-      setupStateEventEmission(this.wavesurferState, {
-        emit: this.emit.bind(this),
-      }),
-    )
+  public async play(): Promise<void> {
+    await this.media.play()
   }
 
-  private initPlayerEvents() {
+  public pause(): void {
+    this.media.pause()
+  }
+
+  public async playPause(): Promise<void> {
     if (this.isPlaying()) {
-      this.emit('play')
-      this.timer.start()
+      this.pause()
+      return
     }
-
-    this.mediaSubscriptions.push(
-      this.onMediaEvent('timeupdate', () => {
-        const currentTime = this.updateProgress()
-        this.emit('timeupdate', currentTime)
-      }),
-
-      this.onMediaEvent('play', () => {
-        this.emit('play')
-        this.timer.start()
-      }),
-
-      this.onMediaEvent('pause', () => {
-        this.emit('pause')
-        this.timer.stop()
-        this.stopAtPosition = null
-      }),
-
-      this.onMediaEvent('emptied', () => {
-        this.timer.stop()
-        this.stopAtPosition = null
-      }),
-
-      this.onMediaEvent('ended', () => {
-        this.emit('timeupdate', this.getDuration())
-        this.emit('finish')
-        this.stopAtPosition = null
-      }),
-
-      this.onMediaEvent('seeking', () => {
-        this.emit('seeking', this.getCurrentTime())
-      }),
-
-      this.onMediaEvent('error', () => {
-        this.emit('error', (this.getMediaElement().error ?? new Error('Media error')) as Error)
-        this.stopAtPosition = null
-      }),
-    )
+    await this.play()
   }
 
-  private initRendererEvents() {
-    this.subscriptions.push(
-      // Seek on click
-      this.renderer.on('click', (relativeX, relativeY) => {
-        if (this.options.interact) {
-          this.seekTo(relativeX)
-          this.emit('interaction', relativeX * this.getDuration())
-          this.emit('click', relativeX, relativeY)
-        }
-      }),
-
-      // Double click
-      this.renderer.on('dblclick', (relativeX, relativeY) => {
-        this.emit('dblclick', relativeX, relativeY)
-      }),
-
-      // Scroll
-      this.renderer.on('scroll', (startX, endX, scrollLeft, scrollRight) => {
-        const duration = this.getDuration()
-        this.emit('scroll', startX * duration, endX * duration, scrollLeft, scrollRight)
-      }),
-
-      // Redraw
-      this.renderer.on('render', () => {
-        this.emit('redraw')
-      }),
-
-      // RedrawComplete
-      this.renderer.on('rendered', () => {
-        this.emit('redrawcomplete')
-      }),
-
-      // DragStart
-      this.renderer.on('dragstart', (relativeX) => {
-        this.emit('dragstart', relativeX)
-      }),
-
-      // DragEnd
-      this.renderer.on('dragend', (relativeX) => {
-        this.emit('dragend', relativeX)
-      }),
-
-      // Resize
-      this.renderer.on('resize', () => {
-        this.emit('resize')
-      }),
-    )
-
-    // Drag
-    {
-      let debounce: ReturnType<typeof setTimeout> | undefined
-      const unsubscribeDrag = this.renderer.on('drag', (relativeX) => {
-        if (!this.options.interact) return
-
-        // Update the visual position
-        this.renderer.renderProgress(relativeX)
-
-        // Set the audio position with a debounce
-        clearTimeout(debounce)
-        let debounceTime = 0
-
-        const dragToSeek = this.options.dragToSeek
-        if (this.isPlaying()) {
-          debounceTime = 0
-        } else if (dragToSeek === true) {
-          debounceTime = 200
-        } else if (dragToSeek && typeof dragToSeek === 'object') {
-          debounceTime = (dragToSeek as { debounceTime: number }).debounceTime ?? 200
-        }
-
-        debounce = setTimeout(() => {
-          this.seekTo(relativeX)
-        }, debounceTime)
-
-        this.emit('interaction', relativeX * this.getDuration())
-        this.emit('drag', relativeX)
-      })
-
-      // Clear debounce timeout on destroy
-      this.subscriptions.push(() => {
-        clearTimeout(debounce)
-        unsubscribeDrag()
-      })
-    }
+  public seekTo(progress: number): void {
+    const nextTime = this.getDuration() * Math.max(0, Math.min(progress, 1))
+    this.setTime(nextTime)
   }
 
-  private initPlugins() {
-    if (!this.options.plugins?.length) return
+  public setTime(seconds: number): void {
+    const duration = this.getDuration()
+    const clampedTime = Math.max(0, Math.min(duration, seconds))
+    this.virtualCurrentTime = clampedTime
 
-    this.options.plugins.forEach((plugin) => {
-      this.registerPlugin(plugin)
-    })
+    try {
+      this.media.currentTime = clampedTime
+    } catch {
+      this.updateProgress(clampedTime)
+    }
+
+    this.emit('seeking', clampedTime)
+    this.emit('interaction', clampedTime)
+    this.updateProgress(clampedTime)
   }
 
-  private unsubscribePlayerEvents() {
-    this.mediaSubscriptions.forEach((unsubscribe) => unsubscribe())
-    this.mediaSubscriptions = []
+  public zoom(minPxPerSec: number): void {
+    this.options.minPxPerSec = Math.max(0, minPxPerSec)
+    void this.renderVisible()
+    this.emit('zoom', this.options.minPxPerSec)
   }
 
-  /** Set new wavesurfer options and re-render it */
-  public setOptions(options: Partial<WaveSurferOptions>) {
-    this.options = Object.assign({}, this.options, options)
-    if (options.duration && !options.peaks) {
-      this.decodedData = Decoder.createBuffer(this.exportPeaks(), options.duration)
-    }
-    if (options.peaks && options.duration) {
-      // Create new decoded data buffer from peaks and duration
-      this.decodedData = Decoder.createBuffer(options.peaks, options.duration)
-    }
-    this.renderer.setOptions(this.options)
+  public setOptions(options: Partial<WaveSurferOptions>): void {
+    Object.assign(this.options, options)
 
-    if (options.audioRate) {
-      this.setPlaybackRate(options.audioRate)
+    if (options.audioRate != null) {
+      this.media.playbackRate = options.audioRate
     }
-    if (options.mediaControls != null) {
-      this.getMediaElement().controls = options.mediaControls
-    }
+
+    this.renderer.updateOptions(this.options)
+    void this.renderVisible()
   }
 
-  /** Register a wavesurfer.js plugin */
+  public getDuration(): number {
+    return Number.isFinite(this.media.duration) && this.media.duration > 0 ? this.media.duration : this.durationHint
+  }
+
+  public getCurrentTime(): number {
+    if (Number.isFinite(this.media.duration) && this.media.duration > 0) {
+      return this.media.currentTime
+    }
+    return this.virtualCurrentTime
+  }
+
+  public isPlaying(): boolean {
+    return !this.media.paused && !this.media.ended
+  }
+
+  public setVolume(volume: number): void {
+    this.media.volume = Math.max(0, Math.min(volume, 1))
+  }
+
+  public getVolume(): number {
+    return this.media.volume
+  }
+
+  public setPlaybackRate(rate: number): void {
+    this.media.playbackRate = rate
+  }
+
+  public getPlaybackRate(): number {
+    return this.media.playbackRate
+  }
+
+  public exportPeaks(): Float32Array[] {
+    return this.waveformData?.exportPeaks() ?? []
+  }
+
   public registerPlugin<T extends GenericPlugin>(plugin: T): T {
-    // Check if the plugin is already registered
-    if (this.plugins.includes(plugin)) {
-      return plugin
-    }
-
-    plugin._init(this)
     this.plugins.push(plugin)
-
-    // Unregister plugin on destroy
-    const unsubscribe = plugin.once('destroy', () => {
-      this.plugins = this.plugins.filter((p) => p !== plugin)
-      this.subscriptions = this.subscriptions.filter((fn) => fn !== unsubscribe)
-    })
-    this.subscriptions.push(unsubscribe)
-
+    plugin._init(this)
     return plugin
   }
 
-  /** Unregister a wavesurfer.js plugin */
-  public unregisterPlugin(plugin: GenericPlugin): void {
-    this.plugins = this.plugins.filter((p) => p !== plugin)
-    plugin.destroy()
+  public getRenderer(): ViewportRenderer {
+    return this.renderer
   }
 
-  /** For plugins only: get the waveform wrapper div */
-  public getWrapper(): HTMLElement {
-    return this.renderer.getWrapper()
-  }
-
-  /** For plugins only: get the scroll container client width */
-  public getWidth(): number {
-    return this.renderer.getWidth()
-  }
-
-  /** Get the current scroll position in pixels */
-  public getScroll(): number {
-    return this.renderer.getScroll()
-  }
-
-  /** Set the current scroll position in pixels */
-  public setScroll(pixels: number) {
-    return this.renderer.setScroll(pixels)
-  }
-
-  /** Move the start of the viewing window to a specific time in the audio (in seconds) */
-  public setScrollTime(time: number) {
-    const percentage = time / this.getDuration()
-    this.renderer.setScrollPercentage(percentage)
-  }
-
-  /** Get all registered plugins */
-  public getActivePlugins() {
-    return this.plugins
-  }
-
-  private async loadAudio(url: string, blob?: Blob, channelData?: WaveSurferOptions['peaks'], duration?: number) {
-    this.emit('load', url)
-
-    if (!this.options.media && this.isPlaying()) this.pause()
-
-    this.decodedData = null
-    this.stopAtPosition = null
-
-    // Abort any ongoing fetch before starting a new one
+  public destroy(): void {
+    this.destroyRequested = true
     this.abortController?.abort()
-    this.abortController = null
-
-    // Fetch the entire audio as a blob if pre-decoded data is not provided
-    if (!blob && !channelData) {
-      const fetchParams = this.options.fetchParams || {}
-      if (window.AbortController && !fetchParams.signal) {
-        this.abortController = new AbortController()
-        fetchParams.signal = this.abortController.signal
-      }
-      const onProgress = (percentage: number) => this.emit('loading', percentage)
-      blob = await Fetcher.fetchBlob(url, onProgress, fetchParams)
-      const overridenMimeType = this.options.blobMimeType
-      if (overridenMimeType) {
-        blob = new Blob([blob], { type: overridenMimeType })
-      }
+    this.stopTicker()
+    this.emit('destroy')
+    this.plugins.forEach((plugin) => plugin.destroy())
+    this.plugins = []
+    this.mediaSubscriptions.forEach((unsubscribe) => unsubscribe())
+    this.mediaSubscriptions = []
+    this.waveformData?.release(this.waveformMath)
+    this.waveformMath.dispose()
+    if (!this.options.media) {
+      this.media.pause()
+      this.media.removeAttribute('src')
+      this.media.load()
+      this.media.remove()
     }
+    this.renderer.destroy()
+    this.removeAllListeners()
+  }
 
-    // Set the mediaelement source
-    this.setSrc(url, blob)
-
-    // Wait for the audio duration
-    const audioDuration = await new Promise<number>((resolve) => {
-      const staticDuration = duration || this.getDuration()
-      if (staticDuration) {
-        resolve(staticDuration)
-      } else {
-        this.mediaSubscriptions.push(
-          this.onMediaEvent('loadedmetadata', () => resolve(this.getDuration()), { once: true }),
-        )
+  private bindRendererEvents(): void {
+    this.renderer.on('click', (relativeX, relativeY) => {
+      this.emit('click', relativeX, relativeY)
+      if (this.options.interact) {
+        const nextTime = relativeX * this.getDuration()
+        this.setTime(nextTime)
       }
     })
 
-    // Set the duration if the player is a WebAudioPlayer without a URL
-    if (!url && !blob) {
-      const media = this.getMediaElement()
-      if (media instanceof WebAudioPlayer) {
-        media.duration = audioDuration
+    this.renderer.on('dblclick', (relativeX, relativeY) => {
+      this.emit('dblclick', relativeX, relativeY)
+    })
+
+    this.renderer.on('dragstart', (relativeX) => {
+      this.emit('dragstart', relativeX)
+      if (this.options.dragToSeek) {
+        this.setTime(relativeX * this.getDuration())
       }
+    })
+
+    this.renderer.on('drag', (relativeX) => {
+      this.emit('drag', relativeX)
+      this.setTime(relativeX * this.getDuration())
+    })
+
+    this.renderer.on('dragend', (relativeX) => {
+      this.emit('dragend', relativeX)
+      this.setTime(relativeX * this.getDuration())
+    })
+
+    this.renderer.on('scroll', (visibleStartRatio, visibleEndRatio, scrollLeft, scrollRight) => {
+      const duration = this.getDuration()
+      this.emit('scroll', visibleStartRatio * duration, visibleEndRatio * duration, scrollLeft, scrollRight)
+      void this.renderVisible()
+    })
+
+    this.renderer.on('resize', () => {
+      void this.renderVisible()
+      this.emit('resize')
+    })
+  }
+
+  private bindMediaEvents(): void {
+    const subscribe = <K extends keyof HTMLMediaElementEventMap>(
+      eventName: K,
+      listener: (event: HTMLMediaElementEventMap[K]) => void,
+    ) => {
+      this.media.addEventListener(eventName, listener)
+      this.mediaSubscriptions.push(() => this.media.removeEventListener(eventName, listener))
     }
 
-    // Decode the audio data or use user-provided peaks
-    if (channelData) {
-      this.decodedData = Decoder.createBuffer(channelData, audioDuration || 0)
-    } else if (blob) {
-      const arrayBuffer = await blob.arrayBuffer()
-      this.decodedData = await Decoder.decode(arrayBuffer, this.options.sampleRate)
+    subscribe('play', () => {
+      this.emit('play')
+      this.startTicker()
+    })
+
+    subscribe('pause', () => {
+      this.emit('pause')
+      this.stopTicker()
+      this.updateProgress()
+    })
+
+    subscribe('ended', () => {
+      this.stopTicker()
+      this.emit('finish')
+      this.updateProgress(this.getDuration())
+    })
+
+    subscribe('seeking', () => {
+      const currentTime = this.getCurrentTime()
+      this.emit('seeking', currentTime)
+      this.updateProgress(currentTime)
+    })
+
+    subscribe('timeupdate', () => {
+      if (this.isPlaying()) return
+      const currentTime = this.getCurrentTime()
+      this.emit('timeupdate', currentTime)
+      this.updateProgress(currentTime)
+    })
+  }
+
+  private initPlugins(): void {
+    this.options.plugins?.forEach((plugin) => this.registerPlugin(plugin))
+  }
+
+  private async renderVisible(): Promise<void> {
+    if (!this.waveformData || this.destroyRequested) return
+
+    const duration = this.waveformData.duration
+    const containerWidth = Math.max(1, this.renderer.getContainerWidth())
+    const totalWidth = resolveTotalWidth(duration, this.options.minPxPerSec, containerWidth, this.options.fillParent)
+    const scrollLeft = Math.max(0, Math.min(this.renderer.getScrollLeft(), Math.max(0, totalWidth - containerWidth)))
+    const visibleStartTime = duration * (scrollLeft / totalWidth)
+    const visibleEndTime = duration * ((scrollLeft + containerWidth) / totalWidth)
+    const height = resolveHeight(this.options, this.waveformData.channels.length, this.renderer.getContainerHeight())
+    const pixelRatio = Math.max(1, window.devicePixelRatio || 1)
+    const bins = Math.max(1, Math.floor(containerWidth * pixelRatio))
+    const channels: ReducedChannel[] = this.waveformData.reduceRange(
+      this.waveformMath,
+      visibleStartTime,
+      visibleEndTime,
+      bins,
+      this.renderScratch,
+    )
+    this.renderScratch = channels
+
+    const viewportData: ViewportData = {
+      channels,
+      bins,
+      cssWidth: containerWidth,
+      cssHeight: height,
+      pixelRatio,
+      totalWidth,
+      scrollLeft,
+      progress: duration === 0 ? 0 : this.getCurrentTime() / duration,
     }
 
-    if (this.decodedData) {
-      this.emit('decode', this.getDuration())
-      this.renderer.render(this.decodedData)
-    }
-
-    this.emit('ready', this.getDuration())
+    this.renderer.render(viewportData)
+    this.emit('redraw')
+    this.emit('redrawcomplete')
   }
 
-  /** Load an audio file by URL, with optional pre-decoded audio data */
-  public async load(url: string, channelData?: WaveSurferOptions['peaks'], duration?: number) {
-    try {
-      return await this.loadAudio(url, undefined, channelData, duration)
-    } catch (err) {
-      this.emit('error', err as Error)
-      throw err
+  private updateProgress(currentTime = this.getCurrentTime()): void {
+    const duration = this.getDuration()
+    const progress = duration > 0 ? currentTime / duration : 0
+    this.renderer.renderProgress(progress)
+    this.virtualCurrentTime = currentTime
+
+    if (this.options.autoScroll) {
+      this.autoScroll(progress)
     }
   }
 
-  /** Load an audio blob */
-  public async loadBlob(blob: Blob, channelData?: WaveSurferOptions['peaks'], duration?: number) {
-    try {
-      return await this.loadAudio('', blob, channelData, duration)
-    } catch (err) {
-      this.emit('error', err as Error)
-      throw err
-    }
+  private autoScroll(progress: number): void {
+    const duration = this.getDuration()
+    if (duration <= 0) return
+
+    const containerWidth = this.renderer.getContainerWidth()
+    const totalWidth = resolveTotalWidth(duration, this.options.minPxPerSec, containerWidth, this.options.fillParent)
+    if (totalWidth <= containerWidth) return
+
+    const absoluteX = totalWidth * progress
+    const leftEdge = this.renderer.getScrollLeft()
+    const rightEdge = leftEdge + containerWidth
+
+    if (absoluteX >= leftEdge && absoluteX <= rightEdge) return
+
+    const nextScrollLeft = this.options.autoCenter ? absoluteX - containerWidth / 2 : absoluteX - containerWidth * 0.9
+    this.renderer.setScrollLeft(Math.max(0, Math.min(nextScrollLeft, totalWidth - containerWidth)))
   }
 
-  /** Zoom the waveform by a given pixels-per-second factor */
-  public zoom(minPxPerSec: number) {
-    if (!this.decodedData) {
-      throw new Error('No audio loaded')
-    }
-    this.renderer.zoom(minPxPerSec)
-    this.emit('zoom', minPxPerSec)
-  }
+  private startTicker(): void {
+    if (this.tickerFrame) return
 
-  /** Get the decoded audio data */
-  public getDecodedData(): AudioBuffer | null {
-    return this.decodedData
-  }
-
-  /** Get decoded peaks */
-  public exportPeaks({ channels = 2, maxLength = 8000, precision = 10_000 } = {}): Array<number[]> {
-    if (!this.decodedData) {
-      throw new Error('The audio has not been decoded yet')
-    }
-    const maxChannels = Math.min(channels, this.decodedData.numberOfChannels)
-    const peaks = []
-    for (let i = 0; i < maxChannels; i++) {
-      const channel = this.decodedData.getChannelData(i)
-      const data = []
-      const sampleSize = channel.length / maxLength
-      for (let j = 0; j < maxLength; j++) {
-        const sample = channel.slice(Math.floor(j * sampleSize), Math.ceil((j + 1) * sampleSize))
-        let max = 0
-        for (let x = 0; x < sample.length; x++) {
-          const n = sample[x]
-          if (Math.abs(n) > Math.abs(max)) max = n
-        }
-        data.push(Math.round(max * precision) / precision)
-      }
-      peaks.push(data)
-    }
-    return peaks
-  }
-
-  /** Get the duration of the audio in seconds */
-  public getDuration(): number {
-    let duration = super.getDuration() || 0
-    // Fall back to the decoded data duration if the media duration is incorrect
-    if ((duration === 0 || duration === Infinity) && this.decodedData) {
-      duration = this.decodedData.duration
-    }
-    return duration
-  }
-
-  /** Toggle if the waveform should react to clicks */
-  public toggleInteraction(isInteractive: boolean) {
-    this.options.interact = isInteractive
-  }
-
-  /** Jump to a specific time in the audio (in seconds) */
-  public setTime(time: number) {
-    this.stopAtPosition = null
-    super.setTime(time)
-    this.updateProgress(time)
-    this.emit('timeupdate', time)
-  }
-
-  /** Seek to a ratio of audio as [0..1] (0 = beginning, 1 = end) */
-  public seekTo(progress: number) {
-    const time = this.getDuration() * progress
-    this.setTime(time)
-  }
-
-  /** Start playing the audio */
-  public async play(start?: number, end?: number): Promise<void> {
-    if (start != null) {
-      this.setTime(start)
+    const tick = () => {
+      this.tickerFrame = requestAnimationFrame(tick)
+      const currentTime = this.getCurrentTime()
+      this.updateProgress(currentTime)
+      this.emit('timeupdate', currentTime)
+      this.emit('audioprocess', currentTime)
     }
 
-    const playResult = await super.play()
-    if (end != null) {
-      if (this.media instanceof WebAudioPlayer) {
-        this.media.stopAt(end)
-      } else {
-        this.stopAtPosition = end
-      }
-    }
-
-    return playResult
+    this.tickerFrame = requestAnimationFrame(tick)
   }
 
-  /** Play or pause the audio */
-  public async playPause(): Promise<void> {
-    return this.isPlaying() ? this.pause() : this.play()
-  }
-
-  /** Stop the audio and go to the beginning */
-  public stop() {
-    this.pause()
-    this.setTime(0)
-  }
-
-  /** Skip N or -N seconds from the current position */
-  public skip(seconds: number) {
-    this.setTime(this.getCurrentTime() + seconds)
-  }
-
-  /** Empty the waveform */
-  public empty() {
-    this.load('', [[0]], 0.001)
-  }
-
-  /** Set HTML media element */
-  public setMediaElement(element: HTMLMediaElement) {
-    this.unsubscribePlayerEvents()
-    super.setMediaElement(element)
-    this.initPlayerEvents()
-  }
-
-  /**
-   * Export the waveform image as a data-URI or a blob.
-   *
-   * @param format The format of the exported image, can be `image/png`, `image/jpeg`, `image/webp` or any other format supported by the browser.
-   * @param quality The quality of the exported image, for `image/jpeg` or `image/webp`. Must be between 0 and 1.
-   * @param type The type of the exported image, can be `dataURL` (default) or `blob`.
-   * @returns A promise that resolves with an array of data-URLs or blobs, one for each canvas element.
-   */
-  public async exportImage(format: string, quality: number, type: 'dataURL'): Promise<string[]>
-  public async exportImage(format: string, quality: number, type: 'blob'): Promise<Blob[]>
-  public async exportImage(
-    format = 'image/png',
-    quality = 1,
-    type: 'dataURL' | 'blob' = 'dataURL',
-  ): Promise<string[] | Blob[]> {
-    return this.renderer.exportImage(format, quality, type)
-  }
-
-  /** Unmount wavesurfer */
-  public destroy() {
-    this.emit('destroy')
-    this.abortController?.abort()
-    this.plugins.forEach((plugin) => plugin.destroy())
-    this.subscriptions.forEach((unsubscribe) => unsubscribe())
-    this.unsubscribePlayerEvents()
-    this.reactiveCleanups.forEach((cleanup) => cleanup())
-    this.reactiveCleanups = []
-    this.timer.destroy()
-    this.renderer.destroy()
-    super.destroy()
+  private stopTicker(): void {
+    if (!this.tickerFrame) return
+    cancelAnimationFrame(this.tickerFrame)
+    this.tickerFrame = 0
   }
 }
-
-// Export reactive types for plugin authors
-export type { Signal, WritableSignal } from './reactive/store.js'
-export type { WaveSurferState, WaveSurferActions } from './state/wavesurfer-state.js'
-
-export default WaveSurfer

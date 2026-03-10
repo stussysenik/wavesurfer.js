@@ -1,72 +1,39 @@
-export type GeneralEventTypes = {
-  // the name of the event and the data it dispatches with
-  // e.g. 'entryCreated': [count: 1]
-  [EventName: string]: unknown[]
-}
+export type EventMap = Record<string, unknown[]>
+type Listener<T extends unknown[]> = (...args: T) => void
 
-type EventListener<EventTypes extends GeneralEventTypes, EventName extends keyof EventTypes> = (
-  ...args: EventTypes[EventName]
-) => void
+export default class EventEmitter<Events extends EventMap> {
+  private listeners = new Map<keyof Events, Set<Listener<any>>>()
 
-type EventMap<EventTypes extends GeneralEventTypes> = {
-  [EventName in keyof EventTypes]: Set<EventListener<EventTypes, EventName>>
-}
+  public on<EventName extends keyof Events>(event: EventName, listener: Listener<Events[EventName]>): () => void {
+    const set = this.listeners.get(event) ?? new Set()
+    set.add(listener as Listener<any>)
+    this.listeners.set(event, set)
 
-/** A simple event emitter that can be used to listen to and emit events. */
-class EventEmitter<EventTypes extends GeneralEventTypes> {
-  private listeners = {} as EventMap<EventTypes>
-
-  /** Subscribe to an event. Returns an unsubscribe function. */
-  public on<EventName extends keyof EventTypes>(
-    event: EventName,
-    listener: EventListener<EventTypes, EventName>,
-    options?: { once?: boolean },
-  ): () => void {
-    if (!this.listeners[event]) {
-      this.listeners[event] = new Set()
-    }
-
-    if (options?.once) {
-      // Create a wrapper that removes itself after being called once
-      const onceWrapper: EventListener<EventTypes, EventName> = (...args) => {
-        this.un(event, onceWrapper)
-        listener(...args)
-      }
-      this.listeners[event].add(onceWrapper)
-      return () => this.un(event, onceWrapper)
-    }
-
-    this.listeners[event].add(listener)
     return () => this.un(event, listener)
   }
 
-  /** Unsubscribe from an event */
-  public un<EventName extends keyof EventTypes>(
-    event: EventName,
-    listener: EventListener<EventTypes, EventName>,
-  ): void {
-    this.listeners[event]?.delete(listener)
+  public once<EventName extends keyof Events>(event: EventName, listener: Listener<Events[EventName]>): () => void {
+    const unsubscribe = this.on(event, (...args) => {
+      unsubscribe()
+      listener(...args)
+    })
+    return unsubscribe
   }
 
-  /** Subscribe to an event only once */
-  public once<EventName extends keyof EventTypes>(
-    event: EventName,
-    listener: EventListener<EventTypes, EventName>,
-  ): () => void {
-    return this.on(event, listener, { once: true })
+  public un<EventName extends keyof Events>(event: EventName, listener: Listener<Events[EventName]>): void {
+    this.listeners.get(event)?.delete(listener as Listener<any>)
   }
 
-  /** Clear all events */
-  public unAll(): void {
-    this.listeners = {} as EventMap<EventTypes>
-  }
+  protected emit<EventName extends keyof Events>(event: EventName, ...args: Events[EventName]): void {
+    const listeners = this.listeners.get(event)
+    if (!listeners) return
 
-  /** Emit an event */
-  protected emit<EventName extends keyof EventTypes>(eventName: EventName, ...args: EventTypes[EventName]): void {
-    if (this.listeners[eventName]) {
-      this.listeners[eventName].forEach((listener) => listener(...args))
+    for (const listener of Array.from(listeners)) {
+      listener(...args)
     }
   }
-}
 
-export default EventEmitter
+  protected removeAllListeners(): void {
+    this.listeners.clear()
+  }
+}
