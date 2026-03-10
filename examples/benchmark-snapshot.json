@@ -1,0 +1,23 @@
+{
+  "generatedAt": "2026-03-10T00:55:02.771Z",
+  "aggregate": {
+    "scenarios": 30,
+    "jsMs": 2718.472918000002,
+    "zigMs": 1333.9005430000002,
+    "gainPct": 50.93199074495989,
+    "speedup": 2.0379877137511606
+  },
+  "topScenario": {
+    "rank": 1,
+    "scenario": "500,000 samples, 1024 bins, quarter window",
+    "sampleCount": 500000,
+    "bins": 1024,
+    "window": "quarter",
+    "channels": 2,
+    "iterations": 192,
+    "jsMs": 101.89975000000004,
+    "zigMs": 38.99283299999979,
+    "gainPct": 61.73412299833927,
+    "speedup": 2.613294345655792
+  }
+}

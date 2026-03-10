@@ -1,6 +1,7 @@
 import type { GenericPlugin } from './base-plugin.js'
 
 export type WaveColor = string | string[]
+export type WaveformComputeBackend = 'js' | 'zig-wasm'
 
 export type WaveSurferOptions = {
   container: HTMLElement | string

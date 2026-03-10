@@ -1,4 +1,4 @@
-import type { ReducedChannel } from '../types.js'
+import type { ReducedChannel, WaveformComputeBackend } from '../types.js'
 
 type WasmLoadOptions = {
   wasmUrl?: string | URL
@@ -26,7 +26,7 @@ type UploadedSamples = {
 }
 
 export interface WaveformMath {
-  readonly backend: 'js' | 'zig-wasm'
+  readonly backend: WaveformComputeBackend
   reduceRange(
     samples: Float32Array,
     startIndex: number,
@@ -97,7 +97,7 @@ function reduceRangeJs(
 }
 
 class JsWaveformMath implements WaveformMath {
-  public readonly backend = 'js' as const
+  public readonly backend: WaveformComputeBackend = 'js'
 
   public reduceRange(
     samples: Float32Array,
@@ -115,7 +115,7 @@ class JsWaveformMath implements WaveformMath {
 }
 
 class WasmWaveformMath implements WaveformMath {
-  public readonly backend = 'zig-wasm' as const
+  public readonly backend: WaveformComputeBackend = 'zig-wasm'
 
   private readonly uploads = new Map<Float32Array, UploadedSamples>()
   private readonly outputBuffers = new Map<number, { minPtr: number; maxPtr: number; byteLength: number }>()

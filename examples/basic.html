@@ -3,53 +3,678 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>wavesurfer-zig basic</title>
+    <title>wavesurfer-zig showcase</title>
     <style>
+      :root {
+        color-scheme: light;
+        --bg: #f2efe8;
+        --bg-deep: #d9cfbc;
+        --panel: rgba(255, 251, 243, 0.9);
+        --panel-strong: rgba(255, 250, 240, 0.96);
+        --ink: #18181b;
+        --muted: #5f6065;
+        --line: rgba(24, 24, 27, 0.12);
+        --accent: #ef6c38;
+        --accent-deep: #8f2d14;
+        --cool: #0f766e;
+        --cool-soft: rgba(15, 118, 110, 0.12);
+        --warn: #b45309;
+        --warn-soft: rgba(180, 83, 9, 0.12);
+        --shadow: 0 32px 100px rgba(54, 32, 16, 0.16);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
       body {
         margin: 0;
         min-height: 100vh;
-        display: grid;
-        place-items: center;
-        background: linear-gradient(180deg, #e2e8f0 0%, #f8fafc 55%, #cbd5e1 100%);
-        font-family: "IBM Plex Sans", sans-serif;
+        background:
+          radial-gradient(circle at top left, rgba(239, 108, 56, 0.18), transparent 34%),
+          radial-gradient(circle at top right, rgba(15, 118, 110, 0.12), transparent 28%),
+          linear-gradient(160deg, var(--bg) 0%, #f8f6f1 52%, var(--bg-deep) 100%);
+        color: var(--ink);
+        font-family: "IBM Plex Sans", "Avenir Next", "Segoe UI", sans-serif;
       }
 
-      .panel {
-        width: min(900px, calc(100vw - 32px));
-        padding: 24px;
+      main {
+        width: min(1180px, calc(100vw - 32px));
+        margin: 0 auto;
+        padding: 48px 0 64px;
+      }
+
+      .hero {
+        display: grid;
+        gap: 28px;
+        grid-template-columns: minmax(0, 1.25fr) minmax(280px, 0.75fr);
+        align-items: start;
+      }
+
+      .hero-copy {
+        padding: 8px 0 0;
+      }
+
+      .eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 14px;
+        border-radius: 999px;
+        border: 1px solid rgba(24, 24, 27, 0.08);
+        background: rgba(255, 250, 240, 0.82);
+        color: var(--accent-deep);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      h1 {
+        margin: 18px 0 12px;
+        font-family: "IBM Plex Sans", "Avenir Next", sans-serif;
+        font-size: clamp(2.5rem, 5vw, 4.75rem);
+        line-height: 0.94;
+        letter-spacing: -0.05em;
+      }
+
+      .lede {
+        max-width: 62ch;
+        margin: 0;
+        color: var(--muted);
+        font-size: 1.05rem;
+        line-height: 1.65;
+      }
+
+      .hero-note {
+        margin-top: 18px;
+        color: var(--muted);
+        font-size: 0.95rem;
+      }
+
+      .signal-panel {
+        position: relative;
+        overflow: hidden;
+        padding: 22px;
+        border: 1px solid rgba(24, 24, 27, 0.08);
+        border-radius: 28px;
+        background: rgba(32, 24, 18, 0.94);
+        color: #f8f6f1;
+        box-shadow: var(--shadow);
+      }
+
+      .signal-panel::before {
+        content: "";
+        position: absolute;
+        inset: auto -12% -36% auto;
+        width: 220px;
+        height: 220px;
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(239, 108, 56, 0.36) 0%, transparent 72%);
+      }
+
+      .signal-panel > * {
+        position: relative;
+      }
+
+      .signal-title {
+        margin: 0 0 16px;
+        font-size: 0.95rem;
+        color: rgba(248, 246, 241, 0.76);
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+
+      .signal-stack {
+        display: grid;
+        gap: 12px;
+      }
+
+      .signal-item {
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 12px 0;
+        border-bottom: 1px solid rgba(248, 246, 241, 0.08);
+      }
+
+      .signal-item:last-child {
+        border-bottom: 0;
+      }
+
+      .signal-label {
+        color: rgba(248, 246, 241, 0.68);
+      }
+
+      .signal-value {
+        font-family: "IBM Plex Mono", "SFMono-Regular", "Consolas", monospace;
+        font-size: 0.95rem;
+        text-align: right;
+      }
+
+      .status-grid,
+      .metric-grid {
+        display: grid;
+        gap: 16px;
+        margin-top: 22px;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+
+      .card {
+        padding: 20px;
+        border: 1px solid var(--line);
         border-radius: 24px;
-        background: rgba(255, 255, 255, 0.85);
-        box-shadow: 0 24px 80px rgba(15, 23, 42, 0.18);
+        background: var(--panel);
+        backdrop-filter: blur(10px);
+      }
+
+      .label {
+        margin: 0 0 14px;
+        color: var(--muted);
+        font-size: 0.8rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        min-height: 32px;
+        padding: 6px 12px;
+        border-radius: 999px;
+        border: 1px solid transparent;
+        font-family: "IBM Plex Mono", "SFMono-Regular", "Consolas", monospace;
+        font-size: 0.86rem;
+        font-weight: 700;
+      }
+
+      .pill[data-tone="positive"] {
+        color: var(--cool);
+        background: var(--cool-soft);
+        border-color: rgba(15, 118, 110, 0.18);
+      }
+
+      .pill[data-tone="warning"] {
+        color: var(--warn);
+        background: var(--warn-soft);
+        border-color: rgba(180, 83, 9, 0.18);
+      }
+
+      .pill[data-tone="neutral"] {
+        color: var(--accent-deep);
+        background: rgba(239, 108, 56, 0.1);
+        border-color: rgba(239, 108, 56, 0.16);
+      }
+
+      .card-note {
+        margin: 12px 0 0;
+        color: var(--muted);
+        font-size: 0.92rem;
+        line-height: 1.55;
+      }
+
+      .metric-value {
+        margin: 0;
+        font-size: clamp(2rem, 5vw, 3rem);
+        line-height: 1;
+        letter-spacing: -0.05em;
+      }
+
+      .metric-subcopy {
+        margin: 12px 0 0;
+        color: var(--muted);
+        font-size: 0.95rem;
+        line-height: 1.55;
+      }
+
+      .stage {
+        display: grid;
+        gap: 24px;
+        margin-top: 26px;
+        padding: 24px;
+        border: 1px solid rgba(24, 24, 27, 0.08);
+        border-radius: 30px;
+        background: var(--panel-strong);
+        box-shadow: var(--shadow);
+      }
+
+      .stage-top {
+        display: flex;
+        justify-content: space-between;
+        gap: 24px;
+        align-items: end;
+      }
+
+      .stage h2 {
+        margin: 0;
+        font-size: 1.6rem;
+        letter-spacing: -0.03em;
+      }
+
+      .stage p {
+        margin: 10px 0 0;
+        color: var(--muted);
+        line-height: 1.6;
+      }
+
+      #waveform-shell {
+        position: relative;
+        overflow: hidden;
+        padding: 24px;
+        border-radius: 30px;
+        background:
+          radial-gradient(circle at top right, rgba(239, 108, 56, 0.12), transparent 28%),
+          linear-gradient(180deg, rgba(255, 254, 251, 0.96), rgba(246, 240, 231, 0.95));
+        border: 1px solid rgba(24, 24, 27, 0.08);
       }
 
       #waveform {
         width: 100%;
+        min-height: 220px;
+      }
+
+      .controls {
+        display: grid;
+        gap: 16px;
+        grid-template-columns: minmax(0, 1.15fr) minmax(260px, 0.85fr);
+      }
+
+      .control-card {
+        padding: 18px 20px;
+        border: 1px solid var(--line);
+        border-radius: 22px;
+        background: rgba(255, 252, 246, 0.88);
+      }
+
+      .control-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+      }
+
+      .control-title {
+        margin: 0 0 14px;
+        font-size: 0.95rem;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+      }
+
+      button {
+        appearance: none;
+        border: 0;
+        border-radius: 999px;
+        padding: 10px 14px;
+        background: #1f2937;
+        color: #f8fafc;
+        cursor: pointer;
+        font: inherit;
+      }
+
+      button:hover {
+        background: #111827;
+      }
+
+      input[type="range"] {
+        width: 100%;
+        accent-color: var(--accent);
+      }
+
+      .control-value {
+        margin-left: auto;
+        font-family: "IBM Plex Mono", "SFMono-Regular", "Consolas", monospace;
+        font-size: 0.9rem;
+        color: var(--accent-deep);
+      }
+
+      .meta-list {
+        display: grid;
+        gap: 10px;
+      }
+
+      .meta-list strong {
+        display: block;
+        font-size: 0.82rem;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+      }
+
+      .meta-list span {
+        display: block;
+        margin-top: 4px;
+        line-height: 1.55;
+      }
+
+      code {
+        font-family: "IBM Plex Mono", "SFMono-Regular", "Consolas", monospace;
+        font-size: 0.92em;
+      }
+
+      @media (max-width: 980px) {
+        .hero,
+        .controls,
+        .status-grid,
+        .metric-grid {
+          grid-template-columns: 1fr;
+        }
+
+        .stage-top {
+          display: block;
+        }
+      }
+
+      @media (max-width: 640px) {
+        main {
+          width: min(100vw - 20px, 1180px);
+          padding: 24px 0 36px;
+        }
+
+        .stage,
+        #waveform-shell,
+        .card,
+        .signal-panel,
+        .control-card {
+          border-radius: 22px;
+        }
       }
     </style>
   </head>
   <body>
-    <div class="panel">
-      <div id="waveform"></div>
-    </div>
+    <main>
+      <section class="hero">
+        <div class="hero-copy">
+          <div class="eyebrow">wavesurfer-zig showcase</div>
+          <h1>Zig/WASM on the hot path, Canvas in the viewport.</h1>
+          <p class="lede">
+            This page proves the current branch is not just documenting Zig support. It is loading the compiled Zig/WASM
+            reduction core, rendering a waveform through the library, and surfacing the latest benchmark story that
+            matters for large-file scroll and zoom work.
+          </p>
+          <p class="hero-note" id="runtime-note">
+            Preparing runtime status...
+          </p>
+        </div>
+
+        <aside class="signal-panel">
+          <p class="signal-title">Current branch posture</p>
+          <div class="signal-stack">
+            <div class="signal-item">
+              <span class="signal-label">Compute focus</span>
+              <span class="signal-value">Zig/WASM reduction</span>
+            </div>
+            <div class="signal-item">
+              <span class="signal-label">Renderer today</span>
+              <span class="signal-value">Canvas viewport renderer</span>
+            </div>
+            <div class="signal-item">
+              <span class="signal-label">WebGPU</span>
+              <span class="signal-value">Deferred, falls back to canvas</span>
+            </div>
+            <div class="signal-item">
+              <span class="signal-label">Demo artifact</span>
+              <span class="signal-value">dist/core/wavesurfer_core.wasm</span>
+            </div>
+          </div>
+        </aside>
+      </section>
+
+      <section class="status-grid" aria-label="Runtime status">
+        <article class="card">
+          <p class="label">Compute backend</p>
+          <span class="pill" data-tone="neutral" id="compute-backend">Loading...</span>
+          <p class="card-note">Resolved from the public WaveSurfer API after the demo finishes loading.</p>
+        </article>
+
+        <article class="card">
+          <p class="label">Renderer backend</p>
+          <span class="pill" data-tone="neutral" id="renderer-backend">Pending...</span>
+          <p class="card-note">Canvas is the active renderer in this branch, even if WebGPU is requested.</p>
+        </article>
+
+        <article class="card">
+          <p class="label">Benchmark source</p>
+          <span class="pill" data-tone="neutral" id="benchmark-source">Looking for local results...</span>
+          <p class="card-note" id="benchmark-note">The demo prefers the latest local benchmark report when one exists.</p>
+        </article>
+      </section>
+
+      <section class="metric-grid" aria-label="Benchmark summary">
+        <article class="card">
+          <p class="label">Aggregate gain</p>
+          <p class="metric-value" id="aggregate-gain">--</p>
+          <p class="metric-subcopy" id="aggregate-copy">Waiting for benchmark data.</p>
+        </article>
+
+        <article class="card">
+          <p class="label">Speedup</p>
+          <p class="metric-value" id="aggregate-speedup">--</p>
+          <p class="metric-subcopy" id="speedup-copy">Comparison against the JS fallback reduction path.</p>
+        </article>
+
+        <article class="card">
+          <p class="label">Best scenario</p>
+          <p class="metric-value" id="best-speedup">--</p>
+          <p class="metric-subcopy" id="best-copy">Top measured case will appear here.</p>
+        </article>
+      </section>
+
+      <section class="stage">
+        <div class="stage-top">
+          <div>
+            <h2>Interactive waveform stage</h2>
+            <p>
+              Drag the waveform, jump to fixed positions, or increase zoom pressure. The reduction work stays in the
+              Zig/WASM core when available, while the viewport renderer redraws only the visible slice.
+            </p>
+          </div>
+          <div class="pill" data-tone="neutral" id="current-time">time 0.00s / 18.00s</div>
+        </div>
+
+        <div id="waveform-shell">
+          <div id="waveform"></div>
+        </div>
+
+        <div class="controls">
+          <section class="control-card">
+            <p class="control-title">Viewport controls</p>
+            <div class="control-row">
+              <button type="button" data-seek="0">0%</button>
+              <button type="button" data-seek="0.25">25%</button>
+              <button type="button" data-seek="0.5">50%</button>
+              <button type="button" data-seek="0.75">75%</button>
+              <button type="button" data-seek="1">100%</button>
+            </div>
+            <div style="margin-top: 16px">
+              <label class="control-title" for="zoom-range">Zoom density</label>
+              <input id="zoom-range" type="range" min="0" max="320" step="20" value="0" />
+              <div class="control-row">
+                <span class="card-note">0 keeps the waveform fit to the container.</span>
+                <span class="control-value" id="zoom-value">fit container</span>
+              </div>
+            </div>
+          </section>
+
+          <aside class="control-card">
+            <p class="control-title">What this proves</p>
+            <div class="meta-list">
+              <div>
+                <strong>Runtime</strong>
+                <span>The page imports the library from <code>dist/index.js</code> and resolves the compute backend at runtime.</span>
+              </div>
+              <div>
+                <strong>Zig artifact</strong>
+                <span>The default Zig loader fetches <code>dist/core/wavesurfer_core.wasm</code> when the module is available.</span>
+              </div>
+              <div>
+                <strong>Benchmark loop</strong>
+                <span>Run <code>npm run bench</code> and refresh this page to swap the bundled snapshot for fresh local numbers.</span>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+    </main>
 
     <script type="module">
-      import WaveSurfer from '../dist/index.js'
+      import WaveSurfer from '/dist/index.js'
 
-      WaveSurfer.create({
+      const duration = 18
+      const waveform = document.querySelector('#waveform')
+      const computeBackend = document.querySelector('#compute-backend')
+      const rendererBackend = document.querySelector('#renderer-backend')
+      const benchmarkSource = document.querySelector('#benchmark-source')
+      const benchmarkNote = document.querySelector('#benchmark-note')
+      const aggregateGain = document.querySelector('#aggregate-gain')
+      const aggregateCopy = document.querySelector('#aggregate-copy')
+      const aggregateSpeedup = document.querySelector('#aggregate-speedup')
+      const speedupCopy = document.querySelector('#speedup-copy')
+      const bestSpeedup = document.querySelector('#best-speedup')
+      const bestCopy = document.querySelector('#best-copy')
+      const runtimeNote = document.querySelector('#runtime-note')
+      const currentTime = document.querySelector('#current-time')
+      const zoomRange = document.querySelector('#zoom-range')
+      const zoomValue = document.querySelector('#zoom-value')
+
+      function setPill(element, text, tone) {
+        element.textContent = text
+        element.dataset.tone = tone
+      }
+
+      function formatPercent(value) {
+        return `${value.toFixed(2)}%`
+      }
+
+      function formatSpeedup(value) {
+        return `${value.toFixed(2)}x`
+      }
+
+      function formatDate(isoValue) {
+        return new Intl.DateTimeFormat('en-US', {
+          dateStyle: 'medium',
+          timeStyle: 'short',
+        }).format(new Date(isoValue))
+      }
+
+      function updateClock(seconds) {
+        currentTime.textContent = `time ${seconds.toFixed(2)}s / ${duration.toFixed(2)}s`
+      }
+
+      function renderBenchmarkSummary(data, source) {
+        const topScenario = data.topScenario ?? data.results?.[0] ?? null
+        setPill(benchmarkSource, source.label, source.tone)
+
+        if (data.generatedAt) {
+          benchmarkNote.textContent = `${source.note} Last benchmark snapshot: ${formatDate(data.generatedAt)}.`
+        } else {
+          benchmarkNote.textContent = source.note
+        }
+
+        if (data.aggregate) {
+          aggregateGain.textContent = formatPercent(data.aggregate.gainPct)
+          aggregateCopy.textContent = `${data.aggregate.scenarios} reduction scenarios across full and quarter-window passes.`
+          aggregateSpeedup.textContent = formatSpeedup(data.aggregate.speedup)
+          speedupCopy.textContent = `JS total ${data.aggregate.jsMs.toFixed(2)} ms vs Zig total ${data.aggregate.zigMs.toFixed(2)} ms.`
+        }
+
+        if (topScenario) {
+          bestSpeedup.textContent = formatSpeedup(topScenario.speedup)
+          bestCopy.textContent = `${formatPercent(topScenario.gainPct)} gain in ${topScenario.scenario}.`
+        }
+      }
+
+      async function loadBenchmarkSummary() {
+        const sources = [
+          {
+            url: '/build/bench-results.json',
+            label: 'Local benchmark report',
+            note: 'Loaded from build/bench-results.json after a local bench run.',
+            tone: 'positive',
+          },
+          {
+            url: '/examples/benchmark-snapshot.json',
+            label: 'Bundled benchmark snapshot',
+            note: 'Using the checked-in benchmark snapshot shipped with the repo.',
+            tone: 'neutral',
+          },
+        ]
+
+        for (const source of sources) {
+          try {
+            const response = await fetch(source.url, { cache: 'no-store' })
+            if (!response.ok) continue
+            const data = await response.json()
+            renderBenchmarkSummary(data, source)
+            return
+          } catch {
+            // Ignore and keep trying the next source.
+          }
+        }
+
+        setPill(benchmarkSource, 'No benchmark data found', 'warning')
+        benchmarkNote.textContent = 'Run npm run bench to generate a fresh local report for this page.'
+        aggregateCopy.textContent = 'Benchmark data is not available yet.'
+        speedupCopy.textContent = 'The runtime demo still proves backend selection and rendering.'
+        bestCopy.textContent = 'Refresh after npm run bench to populate the benchmark cards.'
+      }
+
+      const wavesurfer = WaveSurfer.create({
         container: '#waveform',
         peaks: [
           Float32Array.from([
-            0, 0.2, 0.45, 0.8, 0.4, -0.1, -0.35, -0.6, -0.2, 0.3, 0.72, 0.54, 0.1, -0.25, -0.48, -0.15,
+            0, 0.12, 0.28, 0.44, 0.68, 0.82, 0.74, 0.56, 0.3, 0.08, -0.12, -0.28, -0.44, -0.58, -0.42, -0.18,
+            0.06, 0.34, 0.6, 0.78, 0.66, 0.38, 0.1, -0.08, -0.22, -0.4, -0.54, -0.32, -0.08, 0.18, 0.46, 0.72,
+            0.88, 0.8, 0.54, 0.18, -0.1, -0.28, -0.48, -0.72, -0.84, -0.6, -0.24, 0.02, 0.22, 0.5, 0.76, 0.92,
+            0.74, 0.46, 0.16, -0.04, -0.2, -0.38, -0.52, -0.68, -0.46, -0.16, 0.08, 0.28, 0.48, 0.66, 0.54, 0.26,
           ]),
         ],
-        duration: 12,
+        duration,
         dragToSeek: true,
-        waveColor: ['#38bdf8', '#1d4ed8'],
-        progressColor: '#0f172a',
-        barWidth: 2,
+        waveColor: ['#ef6c38', '#f7b267', '#f9d17b'],
+        progressColor: ['#18181b', '#0f766e'],
+        cursorColor: '#18181b',
+        height: 220,
+        barWidth: 3,
         barGap: 1,
+        barRadius: 999,
         cursorWidth: 2,
       })
+
+      wavesurfer.on('ready', () => {
+        const activeComputeBackend = wavesurfer.getComputeBackend()
+        const activeRendererBackend = wavesurfer.getRenderer().backend
+
+        setPill(computeBackend, activeComputeBackend, activeComputeBackend === 'zig-wasm' ? 'positive' : 'warning')
+        setPill(rendererBackend, activeRendererBackend, 'neutral')
+        runtimeNote.textContent =
+          activeComputeBackend === 'zig-wasm'
+            ? 'Zig/WASM loaded successfully and now owns reduction work for this page.'
+            : 'The demo fell back to the JS reduction path. The page still renders, but Zig/WASM was not available.'
+      })
+
+      wavesurfer.on('interaction', (seconds) => updateClock(seconds))
+      wavesurfer.on('seeking', (seconds) => updateClock(seconds))
+
+      waveform?.addEventListener('mouseleave', () => updateClock(wavesurfer.getCurrentTime()))
+
+      for (const button of document.querySelectorAll('[data-seek]')) {
+        button.addEventListener('click', () => {
+          const ratio = Number(button.getAttribute('data-seek'))
+          wavesurfer.seekTo(ratio)
+          updateClock(wavesurfer.getCurrentTime())
+        })
+      }
+
+      zoomRange.addEventListener('input', () => {
+        const zoom = Number(zoomRange.value)
+        wavesurfer.zoom(zoom)
+        zoomValue.textContent = zoom === 0 ? 'fit container' : `${zoom} px/sec`
+      })
+
+      updateClock(0)
+      await loadBenchmarkSummary()
     </script>
   </body>
 </html>

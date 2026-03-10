@@ -4,7 +4,14 @@ import { createFallbackWaveformMath, createWaveformMath, type WaveformMath } fro
 import { WaveformData } from './core/waveform-data.js'
 import EventEmitter from './event-emitter.js'
 import ViewportRenderer from './renderer/viewport-renderer.js'
-import { defaultOptions, type ReducedChannel, type ViewportData, type WaveSurferEvents, type WaveSurferOptions } from './types.js'
+import {
+  defaultOptions,
+  type ReducedChannel,
+  type ViewportData,
+  type WaveformComputeBackend,
+  type WaveSurferEvents,
+  type WaveSurferOptions,
+} from './types.js'
 
 function resolveHeight(options: WaveSurferOptions, channelCount: number, parentHeight: number): number {
   if (typeof options.height === 'number') return options.height
@@ -235,6 +242,10 @@ export default class WaveSurfer extends EventEmitter<WaveSurferEvents> {
 
   public getRenderer(): ViewportRenderer {
     return this.renderer
+  }
+
+  public getComputeBackend(): WaveformComputeBackend {
+    return this.waveformMath.backend
   }
 
   public destroy(): void {
